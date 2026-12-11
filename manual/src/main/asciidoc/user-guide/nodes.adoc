@@ -19,7 +19,8 @@ This chapter describes the Cellar nodes manipulation commands.
 ==== Nodes identification
 
 When you installed the Cellar feature, your Karaf instance became automatically a Cellar cluster node,
-and hence tries to discover the others Cellar nodes.
+and hence tries to discover the others Cellar nodes defined in the discovery configuration (see
+link:hazelcast[Core Configuration section]).
 
 You can list the known Cellar nodes using the list-nodes command:
 
@@ -35,17 +36,10 @@ The starting 'x' indicates that it's the Karaf instance on which you are logged 
 
 [NOTE]
 ====
-If you don't see the other nodes there (whereas they should be there), it's probably due to a network issue.
-By default, Cellar uses multicast to discover the nodes.
-If your network or network interface don't support multicast, you have to switch to tcp-ip instead of multicast.
-See link:hazelcast[Core Configuration section] for details.
-====
-
-[NOTE]
-====
-In Cellar 2.3.x, Cellar used both multicast and tcp-ip by default. Due to a change in Hazelcast, it's not possible any more to have both.
-Now, in Cellar 3.0.x, the default configuration is multicast enabled, tcp-ip disabled.
-See link:hazelcast[Core Configuration section] for details.
+If you don't see the other nodes there (whereas they should be there), check the discovery configuration in
+`etc/hazelcast.xml`. By default, Cellar uses tcp-ip discovery with only the local host as member: you have to
+list the addresses of your Cellar nodes (or use a Cellar discovery service) for the nodes to discover each other.
+See link:hazelcast[Core Configuration section] for details, especially the "Security considerations" section.
 ====
 
 The `cluster:node-alias` command allows you to define an alias to a node. Any Cellar command using a node as argument

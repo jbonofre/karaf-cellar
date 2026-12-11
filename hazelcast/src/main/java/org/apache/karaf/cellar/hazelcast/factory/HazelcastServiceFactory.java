@@ -109,28 +109,36 @@ public class HazelcastServiceFactory {
     }
 
     /**
-     * Checks whether multicast auto-join is enabled while none of SSL, symmetric-encryption or a
-     * socket-interceptor are enabled to protect the resulting cluster traffic/join.
+     * Checks whether multicast auto-join is enabled. Hazelcast OSS doesn't authenticate members, and
+     * the transport protections (SSL, symmetric-encryption, socket-interceptor) are Hazelcast
+     * Enterprise features that can't be enabled with the Hazelcast edition bundled with Cellar, so
+     * multicast always lets any host on the segment discover and join the cluster.
      *
      * @param config the Hazelcast configuration.
-     * @return true if multicast is enabled with no transport protection.
+     * @return true if multicast join is enabled.
      */
     static boolean hasInsecureMulticastJoin(Config config) {
         if (config == null) {
             return false;
         }
         NetworkConfig networkConfig = config.getNetworkConfig();
-        if (networkConfig == null || networkConfig.getJoin() == null
-                || networkConfig.getJoin().getMulticastConfig() == null
-                || !networkConfig.getJoin().getMulticastConfig().isEnabled()) {
+        return networkConfig != null && networkConfig.getJoin() != null
+                && networkConfig.getJoin().getMulticastConfig() != null
+                && networkConfig.getJoin().getMulticastConfig().isEnabled();
+    }
+
+    /**
+     * Checks whether no Java deserialization filter is configured, meaning any serializable class
+     * available to Hazelcast can be deserialized from cluster messages.
+     *
+     * @param config the Hazelcast configuration.
+     * @return true if no Java deserialization filter is configured.
+     */
+    static boolean hasNoJavaSerializationFilter(Config config) {
+        if (config == null || config.getSerializationConfig() == null) {
             return false;
         }
-        boolean sslEnabled = networkConfig.getSSLConfig() != null && networkConfig.getSSLConfig().isEnabled();
-        boolean symmetricEncryptionEnabled = networkConfig.getSymmetricEncryptionConfig() != null
-                && networkConfig.getSymmetricEncryptionConfig().isEnabled();
-        boolean socketInterceptorEnabled = networkConfig.getSocketInterceptorConfig() != null
-                && networkConfig.getSocketInterceptorConfig().isEnabled();
-        return !sslEnabled && !symmetricEncryptionEnabled && !socketInterceptorEnabled;
+        return config.getSerializationConfig().getJavaSerializationFilterConfig() == null;
     }
 
     /**
@@ -145,21 +153,29 @@ public class HazelcastServiceFactory {
             if (hasInsecureDefaultGroup(config)) {
                 HazelcastConfigurationManager.LOGGER.warn(
                         "CELLAR HAZELCAST SECURITY WARNING: the Hazelcast group name and password are still set to " +
-                        "the well-known Cellar defaults (\"cellar\"/\"pass\"). In Hazelcast OSS the group password is " +
-                        "NOT an authentication mechanism: any host that can reach and join this cluster can do so " +
-                        "regardless of this password, and once joined can push cluster events (including bundle " +
-                        "installs) to every node. Change the group name/password, and see the 'Security " +
-                        "considerations' section of the Cellar Hazelcast documentation for hardening recommendations.");
+                        "the well-known Cellar defaults (\"cellar\"/\"pass\"). Hazelcast OSS does NOT authenticate " +
+                        "cluster members: the group password is ignored, and any host that can reach the Hazelcast " +
+                        "ports can join this cluster and push cluster events (including bundle installs) to every " +
+                        "node. Make sure only trusted cluster nodes can reach the Hazelcast ports, and change the " +
+                        "group name to avoid accidentally joining other Cellar clusters. See the 'Security " +
+                        "considerations' section of the Cellar Hazelcast documentation.");
             }
             if (hasInsecureMulticastJoin(config)) {
                 HazelcastConfigurationManager.LOGGER.warn(
-                        "CELLAR HAZELCAST SECURITY WARNING: multicast auto-discovery is enabled and none of SSL, " +
-                        "symmetric-encryption, or a socket-interceptor are enabled. Any host on the same network " +
-                        "segment that can reach the multicast group can join this Hazelcast/Cellar cluster and push " +
-                        "cluster events (including bundle installs) to every node. For anything other than a trusted, " +
-                        "isolated network: disable multicast in favor of tcp-ip with an explicit member allow-list, " +
-                        "and/or enable SSL or symmetric-encryption. See the 'Security considerations' section of the " +
-                        "Cellar Hazelcast documentation for details.");
+                        "CELLAR HAZELCAST SECURITY WARNING: multicast discovery is enabled. Any host on the same " +
+                        "network segment can discover and join this Cellar cluster and push cluster events " +
+                        "(including bundle installs) to every node. Unless this network contains trusted hosts " +
+                        "only, disable multicast in etc/hazelcast.xml, use tcp-ip discovery, and make sure only " +
+                        "trusted cluster nodes can reach the Hazelcast ports. See the 'Security considerations' " +
+                        "section of the Cellar Hazelcast documentation.");
+            }
+            if (hasNoJavaSerializationFilter(config)) {
+                HazelcastConfigurationManager.LOGGER.warn(
+                        "CELLAR HAZELCAST SECURITY WARNING: no Java deserialization filter is configured. Any " +
+                        "serializable class can be deserialized from cluster messages. Add a " +
+                        "<java-serialization-filter> to the <serialization> element of etc/hazelcast.xml (see the " +
+                        "hazelcast.xml shipped with Cellar). See the 'Security considerations' section of the " +
+                        "Cellar Hazelcast documentation.");
             }
         } catch (Exception e) {
             HazelcastConfigurationManager.LOGGER.debug("Error while checking Hazelcast configuration for insecure defaults", e);

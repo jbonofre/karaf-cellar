@@ -3,13 +3,13 @@
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
            xsi:schemaLocation="https://www.hazelcast.com/schema/config https://www.hazelcast.com/schema/config/hazelcast-config-3.12.xsd">
     <!--
-        SECURITY NOTE: the group name/password below are NOT an authentication mechanism in Hazelcast
-        OSS (the version used by Cellar). They only identify which cluster a node wants to join; they
-        are not verified/enforced the way a real credential would be. Any host that can reach this
-        cluster (e.g. via the multicast group below) can join it regardless of this password, and once
-        joined can push cluster events (including bundle installs) to every node. Change these values
-        and/or restrict network access to trusted hosts. See the "Security considerations" section in
-        the Cellar Hazelcast user guide documentation.
+        SECURITY NOTE: Hazelcast OSS (the edition used by Cellar) does NOT authenticate cluster members.
+        The group name below only identifies which cluster a node wants to join, and the group password
+        is ignored when a node joins. Any host that can reach the Hazelcast ports of a Cellar node can
+        join the cluster, and once joined can push cluster events (including bundle installs) to every
+        node. The network is the security boundary: only trusted cluster nodes must be able to reach
+        the Hazelcast ports. See the "Security considerations" section of the Cellar Hazelcast user
+        guide.
     -->
     <group>
         <name>cellar</name>
@@ -27,19 +27,22 @@
         </outbound-ports>
         <join>
             <!--
-                SECURITY NOTE: multicast auto-discovery lets ANY host on this multicast group/segment
-                join the cluster with no further verification (see the note on <group/> above). For
-                anything other than a trusted, isolated network, disable multicast below in favor of
-                <tcp-ip enabled="true"> with an explicit member list, and/or isolate/firewall this
-                network from untrusted hosts. See the "Security considerations" section in the Cellar
-                Hazelcast user guide documentation.
+                By default, multicast discovery is disabled and tcp-ip discovery only knows the local
+                host: the node does not join any remote cluster until you list the addresses of your
+                Cellar nodes as <member/> elements below (or use a Cellar discovery service).
+
+                SECURITY NOTE: the tcp-ip member list is used for discovery only, it is NOT an allow
+                list: a host that is not listed can still join the cluster if it can reach the Hazelcast
+                port. Multicast lets any host on the multicast segment discover and join the cluster
+                automatically: only enable it on an isolated network containing trusted hosts only.
+                See the "Security considerations" section of the Cellar Hazelcast user guide.
             -->
-            <multicast enabled="true">
+            <multicast enabled="false">
                 <multicast-group>224.2.2.3</multicast-group>
                 <multicast-port>54327</multicast-port>
             </multicast>
-            <tcp-ip enabled="false">
-                <interface>127.0.0.1</interface>
+            <tcp-ip enabled="true">
+                <member>127.0.0.1</member>
             </tcp-ip>
             <aws enabled="false">
                 <access-key>my-access-key</access-key>
@@ -57,6 +60,11 @@
         <interfaces enabled="false">
             <interface>10.10.1.*</interface>
         </interfaces>
+        <!--
+            SSL, socket interceptor and symmetric encryption are Hazelcast Enterprise features. They are
+            not available with the Hazelcast OSS edition bundled with Cellar: enabling them prevents
+            Hazelcast from starting.
+        -->
         <ssl enabled="false"/>
         <socket-interceptor enabled="false"/>
         <symmetric-encryption enabled="false">
@@ -222,6 +230,21 @@
 
     <serialization>
         <portable-version>0</portable-version>
+        <!--
+            Restrict the classes that can be deserialized from cluster messages. Only Cellar classes
+            (and the Karaf enums they use) are allowed in addition to the Hazelcast defaults
+            (com.hazelcast.*, java*, arrays).
+            If you use Cellar DOSGi or cluster EventAdmin with your own types (service arguments,
+            return values, event properties), add their packages or prefixes to the whitelist, e.g.:
+                <prefix>com.example.myapp.</prefix>
+        -->
+        <java-serialization-filter defaults-disabled="false">
+            <whitelist>
+                <prefix>org.apache.karaf.cellar.</prefix>
+                <class>org.apache.karaf.features.FeatureEvent$EventType</class>
+                <class>org.apache.karaf.features.RepositoryEvent$EventType</class>
+            </whitelist>
+        </java-serialization-filter>
     </serialization>
 
     <services enable-defaults="true" />
