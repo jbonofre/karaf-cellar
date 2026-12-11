@@ -37,10 +37,10 @@ The `<group/>` element in the `etc/hazelcast.xml` defines the identification of 
 
 All Cellar nodes have to use the same name and password to be part of the same Hazelcast cluster.
 
-IMPORTANT: this name/password pair is a cluster membership identifier only. In Hazelcast OSS (the
-version used by Cellar), it is *not* a security or authentication mechanism: it is not verified the
-way a real credential would be, and by itself it does not prevent an unauthorized host from joining
-the cluster. See the "Security considerations" section below for hardening recommendations.
+IMPORTANT: this name/password pair is a cluster identifier only, it is *not* an authentication mechanism.
+Hazelcast OSS (the edition used by Cellar) ignores the group password when a node joins, and doesn't authenticate
+cluster members: any host that can reach the Hazelcast ports of a Cellar node can join the cluster.
+See the "Security considerations" section below.
 
 ==== Network
 
@@ -61,9 +61,25 @@ First, it defines the port numbers used by Hazelcast:
 
 Second, it defines the mechanism used to discover the Cellar nodes: it's the `<join/>` element.
 
-By default, Hazelcast uses unicast.
+By default, Cellar uses tcp-ip discovery with only the local host as member: a new Cellar node doesn't join any
+remote cluster until you define the host names (or IP addresses) of the different Cellar nodes:
 
-You can also use multicast (enabled by default in Cellar):
+----
+            <multicast enabled="false"/>
+            <tcp-ip enabled="true">
+                <member>192.168.1.10</member>
+                <member>192.168.1.11</member>
+            </tcp-ip>
+            <aws enabled="false"/>
+----
+
+The tcp-ip member list is used to discover the other nodes. It's *not* an allow list: a host that is not listed can
+still join the cluster if it can reach the Hazelcast port (see the "Security considerations" section below).
+
+Cellar discovery services (see link:cloud[Discovery Service (jclouds and kubernetes)]) can also populate the tcp-ip
+member list for you.
+
+You can also use multicast discovery (disabled by default):
 
 ----
             <multicast enabled="true">
@@ -74,30 +90,12 @@ You can also use multicast (enabled by default in Cellar):
             <aws enabled="false"/>
 ----
 
-Instead of using multicast, you can also explicitly define the host names (or IP addresses) of the different
-Cellar nodes:
-
-----
-            <multicast enabled="false"/>
-            <tcp-ip enabled="true"/>
-            <aws enabled="false"/>
-----
-
-By default, it will bind to all interfaces on the node machine. It's possible to specify a interface:
-
-----
-            <multicast enabled="false"/>
-            <tcp-ip enabled="true">
-                <interface>127.0.0.1</interface>
-            </tcp-ip>
-            <aws enabled="false"/>
-----
+WARNING: with multicast, any host on the multicast network segment discovers and joins the cluster automatically.
+Only enable multicast on an isolated network containing trusted hosts only.
 
 [NOTE]
 ====
-In previous Hazelcast versions (especially the one used by Cellar 2.3.x), it was possible to have multicast and tcp-ip enabled at the same time.
-In Hazelcast 3.3.x (the version currently used by Cellar 3.0.x), only one discovery mechanism can be enabled at a time. Cellar uses multicast by default (tcp-ip is disabled).
-If your network or network interface don't support multicast, you have to enable tcp-ip and disable multicast.
+Only one discovery mechanism can be enabled at a time.
 ====
 
 You can also discover nodes located on a Amazon instance:
@@ -128,65 +126,65 @@ But you can specify an interface:
         </interfaces>
 ----
 
-Finally, you can also enable security transport on the cluster.
-Two modes are supported:
+The `<ssl/>`, `<symmetric-encryption/>` and `<socket-interceptor/>` elements are Hazelcast Enterprise features.
+They are not available with the Hazelcast OSS edition bundled with Cellar: enabling them prevents Hazelcast from
+starting. Keep them disabled.
 
-* SSL:
+==== Deserialization filter
+
+Cellar nodes exchange Java serialized objects through Hazelcast. The `<serialization/>` element of the shipped
+`etc/hazelcast.xml` restricts the classes that can be deserialized from cluster messages to the Cellar classes (and
+the Karaf enums they use), in addition to the Hazelcast defaults (`com.hazelcast.*`, `java*` and arrays):
 
 ----
-        <ssl enabled="true"/>
+    <serialization>
+        <portable-version>0</portable-version>
+        <java-serialization-filter defaults-disabled="false">
+            <whitelist>
+                <prefix>org.apache.karaf.cellar.</prefix>
+                <class>org.apache.karaf.features.FeatureEvent$EventType</class>
+                <class>org.apache.karaf.features.RepositoryEvent$EventType</class>
+            </whitelist>
+        </java-serialization-filter>
+    </serialization>
 ----
 
-* Symmetric Encryption:
-
-----
-        <symmetric-encryption enabled="true">
-            <!--
-               encryption algorithm such as
-               DES/ECB/PKCS5Padding,
-               PBEWithMD5AndDES,
-               AES/CBC/PKCS5Padding,
-               Blowfish,
-               DESede
-            -->
-            <algorithm>PBEWithMD5AndDES</algorithm>
-            <!-- salt value to use when generating the secret key -->
-            <salt>thesalt</salt>
-            <!-- pass phrase to use when generating the secret key -->
-            <password>thepass</password>
-            <!-- iteration count to use when generating the secret key -->
-            <iteration-count>19</iteration-count>
-        </symmetric-encryption>
-----
+If you use Cellar DOSGi or cluster EventAdmin with your own types (service arguments, return values, event
+properties), add their packages (`<package/>`), prefixes (`<prefix/>`) or classes (`<class/>`) to the whitelist.
+Otherwise, Hazelcast rejects them with a `SecurityException` (`Resolving class ... is not allowed`).
 
 ==== Security considerations
 
-The Hazelcast group name/password shown above are *not* an authentication mechanism in Hazelcast
-OSS. They identify which logical cluster a node wants to join, but Hazelcast OSS does not verify
-or enforce this password when a node joins — it's a convenience/namespacing feature, not a security
-boundary.
+Hazelcast OSS (the edition used by Cellar) does *not* authenticate cluster members:
 
-Combined with multicast auto-discovery (enabled by default, see the Network section above), this
-means that, by default, *any host able to reach the configured multicast group on the network
-segment can join the Cellar/Hazelcast cluster*, with no further check. Once joined, a malicious
-member can publish cluster events (bundle install/start, configuration changes, feature changes,
-etc.) that other nodes in the cluster will apply. Cellar's `groups.cfg` bundle/config/feature
-whitelist and blacklist properties are content-type filters (e.g. to exclude `*.xml` bundle
-locations) used to control what kind of cluster events a node applies during normal operation —
-they are *not* a security boundary against a malicious or unauthorized cluster member, and do not
-authenticate or restrict who can join the cluster in the first place.
+* the group name only identifies the cluster, and the group password is ignored when a node joins.
+* the tcp-ip member list is used for discovery only, it's not an allow list.
+* SSL, symmetric encryption and socket interceptors are Hazelcast Enterprise features, not available with Cellar.
 
-Recommendations:
+It means that *any host that can reach the Hazelcast ports of a Cellar node can join the cluster*, either by
+connecting directly to the Hazelcast port, or through multicast discovery when it's enabled. Once joined, a member
+can publish cluster events (bundle install/start, feature, configuration, ...) that all the other nodes apply: a
+malicious member can execute code on all the cluster nodes.
 
-* Never expose the multicast group/network used by Hazelcast/Cellar to untrusted hosts or
-  networks. Isolate and firewall the network segment used for cluster communication.
-* For anything other than a trusted, isolated network, disable multicast
-  (`<multicast enabled="false"/>`) and use `<tcp-ip enabled="true">` with an explicit, restricted
-  list of member addresses instead of relying on auto-discovery.
-* Change the default group name/password to non-default values. This does not provide
-  authentication in Hazelcast OSS, but it does prevent accidental cross-joining between unrelated
-  Cellar clusters that both left the shipped defaults in place.
-* Enable SSL or symmetric-encryption (see above) to protect cluster traffic, and consider a
-  socket-interceptor for additional connection-level control.
+Cellar's `etc/org.apache.karaf.cellar.groups.cfg` whitelist and blacklist properties control which cluster events a
+node applies during normal operation. They are *not* a security boundary against a malicious cluster member.
+
+*The network is the security boundary of a Cellar cluster.* Recommendations:
+
+* Make sure only the trusted cluster nodes can reach the Hazelcast ports (by default TCP ports 5701 to 5800, and
+  UDP port 54327 when multicast is enabled), for instance with a firewall or a dedicated network.
+* Bind Hazelcast to the network interface dedicated to the cluster communication with the `<interfaces/>`
+  element.
+* Keep multicast disabled, unless the network contains trusted hosts only.
+* Keep the deserialization filter enabled (see "Deserialization filter" above).
+* Change the default group name to avoid accidentally joining another Cellar cluster. It's *not* a security
+  measure.
+
+[NOTE]
+====
+When you upgrade Cellar, your existing `etc/hazelcast.xml` is not replaced. Review it and apply the new defaults
+(multicast disabled, deserialization filter). At startup, Cellar logs a security warning when multicast is enabled,
+when no deserialization filter is configured, or when the default group name and password are used.
+====
 
 Cellar provides additional discovery mechanisms, See link:cloud[Discovery Service (jclouds and kubernetes)] section for details.
